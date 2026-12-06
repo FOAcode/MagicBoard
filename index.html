@@ -129,7 +129,8 @@
   .stroke-quick-actions > #quick-stroke-colors,
   .stroke-quick-actions > #quick-arrow-toggle,
   .stroke-quick-actions > #quick-rounded-lines,
-  .stroke-quick-actions > #quick-circle-transform {
+  .stroke-quick-actions > #quick-circle-transform,
+  .stroke-quick-actions > #quick-close-line-loop {
     margin-left:0 !important;
   }
   @media (min-width: 1181px) {
@@ -1506,6 +1507,11 @@
                 <circle cx="12" cy="12" r="9"></circle>
               </svg>
             </button>
+            <button type="button" class="tool-btn" id="quick-close-line-loop" title="Close straight-line loop" aria-label="Close straight-line loop" aria-pressed="false" style="margin-left: 0px; padding: 6px;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 4h7a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5z"/>
+              </svg>
+            </button>
           </div>
         </div>
       </div>
@@ -1731,6 +1737,13 @@
       </label>
     </div>
     <div class="popup-row" style="margin-top: 8px;">
+      <label for="close-line-loop" style="font-size: 13px;">Close straight-line loop</label>
+      <label class="toggle-switch">
+        <input type="checkbox" id="close-line-loop">
+        <div class="toggle-knob"></div>
+      </label>
+    </div>
+    <div class="popup-row" style="margin-top: 8px;">
       <label><b>Arrow Options</b></label>
     </div>
     <div class="popup-row" style="margin-left: 8px;">
@@ -1945,7 +1958,8 @@ let state = {
     endArrow: false,
     arrowSize: 10,
     rounded: false,
-    circleTransform: false
+    circleTransform: false,
+    closeLoop: false
   },
   text: {
     bold: false,
@@ -3162,6 +3176,36 @@ function buildPolylinePath(points, useRounding = false, radiusMultiplier = 1.5) 
   return commands.join(' ');
 }
 
+function buildClosedPolylinePath(points, useRounding = false, radiusMultiplier = 1.5) {
+  if (!points || points.length < 2) return '';
+  const vertices = points.map(point => ({ x: point.x, y: point.y }));
+  const firstPoint = vertices[0];
+  const lastPoint = vertices[vertices.length - 1];
+  if (firstPoint.x === lastPoint.x && firstPoint.y === lastPoint.y) vertices.pop();
+  if (vertices.length < 2) return '';
+
+  if (!useRounding) return `${buildPolylinePath(vertices)} Z`;
+
+  const arcs = vertices.map((corner, index) => {
+    const previous = vertices[(index + vertices.length - 1) % vertices.length];
+    const next = vertices[(index + 1) % vertices.length];
+    return generateCornerArc(previous, corner, next, radiusMultiplier);
+  });
+  const start = arcs[0] ? arcs[0].start : vertices[0];
+  const commands = [`M ${start.x} ${start.y}`];
+
+  vertices.forEach((corner, index) => {
+    const arc = arcs[index];
+    if (arc) commands.push(`Q ${arc.control.x} ${arc.control.y} ${arc.end.x} ${arc.end.y}`);
+    const nextIndex = (index + 1) % vertices.length;
+    const nextStart = arcs[nextIndex] ? arcs[nextIndex].start : vertices[nextIndex];
+    commands.push(`L ${nextStart.x} ${nextStart.y}`);
+  });
+
+  commands.push('Z');
+  return commands.join(' ');
+}
+
 // Generate a smooth arc between two line segments at their corner point
 // p1: point before corner, p2: corner point, p3: point after corner
 function generateCornerArc(p1, p2, p3, radiusMultiplier = 1.5) {
@@ -4318,7 +4362,8 @@ function onBoardPointerDown(e) {
           points: [{ x, y }],
           isPending: true,
           isSingle: isSingleLineMode,
-          isInterrupted: false
+          isInterrupted: false,
+          closeLoopOnStart: state.stroke.closeLoop
         };
       }
     } else {
@@ -5336,8 +5381,16 @@ async function importWhiteboard(file) {
     if (!Object.prototype.hasOwnProperty.call(STRAIGHT_LINE_DASH_PATTERNS, state.stroke.straightLinePattern)) {
       state.stroke.straightLinePattern = 'solid';
     }
+    if (typeof state.stroke.closeLoop !== 'boolean') state.stroke.closeLoop = false;
     straightLinePatternInput.value = state.stroke.straightLinePattern;
     syncStraightLinePatternUI();
+    const closeLoopInput = el('#close-line-loop');
+    if (closeLoopInput) closeLoopInput.checked = state.stroke.closeLoop;
+    const quickCloseLoopBtn = el('#quick-close-line-loop');
+    if (quickCloseLoopBtn) {
+      quickCloseLoopBtn.classList.toggle('active', state.stroke.closeLoop);
+      quickCloseLoopBtn.setAttribute('aria-pressed', String(state.stroke.closeLoop));
+    }
     state.text = Object.assign({}, state.text, savedState.text || {});
     state.pointer = Object.assign({ x: 0, y: 0 }, savedState.pointer || {});
     state.selectedIds = new Set(Array.isArray(savedState.selectedIds) ? savedState.selectedIds : []);
@@ -6537,6 +6590,13 @@ function updateToolbarStrokeUI(){
       quickCircleBtnSync.classList.toggle('active', state.stroke.circleTransform);
     }
   }
+  const quickCloseLoopBtn = el('#quick-close-line-loop');
+  if (quickCloseLoopBtn) {
+    quickCloseLoopBtn.classList.toggle('active', state.stroke.closeLoop);
+    quickCloseLoopBtn.setAttribute('aria-pressed', String(state.stroke.closeLoop));
+  }
+  const closeLoopInput = el('#close-line-loop');
+  if (closeLoopInput) closeLoopInput.checked = state.stroke.closeLoop;
 }
 
 // --- Text toolbar wiring ---
@@ -6816,6 +6876,27 @@ if (circleTransformInput) {
   });
 }
 
+const closeLoopInput = el('#close-line-loop');
+const quickCloseLoopBtn = el('#quick-close-line-loop');
+if (closeLoopInput) {
+  closeLoopInput.checked = state.stroke.closeLoop;
+  closeLoopInput.addEventListener('change', (e) => {
+    state.stroke.closeLoop = e.target.checked;
+    if (quickCloseLoopBtn) {
+      quickCloseLoopBtn.classList.toggle('active', state.stroke.closeLoop);
+      quickCloseLoopBtn.setAttribute('aria-pressed', String(state.stroke.closeLoop));
+    }
+  });
+}
+if (quickCloseLoopBtn) {
+  quickCloseLoopBtn.addEventListener('click', () => {
+    state.stroke.closeLoop = !state.stroke.closeLoop;
+    if (closeLoopInput) closeLoopInput.checked = state.stroke.closeLoop;
+    quickCloseLoopBtn.classList.toggle('active', state.stroke.closeLoop);
+    quickCloseLoopBtn.setAttribute('aria-pressed', String(state.stroke.closeLoop));
+  });
+}
+
 /**
  * NEW: The "Magic" function. 
  * We need to call this whenever a stroke is finished.
@@ -6906,6 +6987,107 @@ function applyCircleTransformToSelected() {
     pushHistory();
   }
 
+function closeActiveStraightLineLoop() {
+  if (!straightLineState?.closeLoopOnStart || straightLineState.isSingle || !currentStrokeGroup) {
+    return false;
+  }
+
+  const points = straightLineState.points;
+  if (!points || points.length < 3) return false;
+
+  const firstPoint = points[0];
+  const lastPoint = points[points.length - 1];
+  const alreadyClosed = firstPoint.x === lastPoint.x && firstPoint.y === lastPoint.y;
+  const vertices = alreadyClosed ? points.slice(0, -1) : points.slice();
+  if (vertices.length < 3) return false;
+
+  const markerId = `arrow-${currentStrokeGroup.dataset.id}`;
+  let markerUrl = '';
+  if (state.stroke.startArrow || state.stroke.endArrow) {
+    let defs = currentStrokeGroup.querySelector('defs');
+    if (!defs) {
+      defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      currentStrokeGroup.insertBefore(defs, currentStrokeGroup.firstChild);
+    }
+
+    if (!defs.querySelector('marker')) {
+      const arrowSize = state.stroke.arrowSize;
+      const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+      marker.id = markerId;
+      marker.setAttribute('markerWidth', arrowSize);
+      marker.setAttribute('markerHeight', arrowSize);
+      marker.setAttribute('refX', arrowSize);
+      marker.setAttribute('refY', arrowSize / 2);
+      marker.setAttribute('markerUnits', 'strokeWidth');
+      marker.setAttribute('orient', 'auto-start-reverse');
+      marker.setAttribute('viewBox', `0 0 ${arrowSize * 1.5} ${arrowSize}`);
+      const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+      polygon.setAttribute('points', `0,0 ${arrowSize * 1.2},${arrowSize / 2} 0,${arrowSize}`);
+      polygon.setAttribute('fill', state.stroke.color);
+      marker.appendChild(polygon);
+      defs.appendChild(marker);
+    }
+    markerUrl = `url(#${markerId})`;
+  }
+
+  let startPath;
+  let endPath;
+  if (state.stroke.rounded && currentPath) {
+    currentPath.dataset.straightLine = 'true';
+    currentPath.removeAttribute('data-is-preview');
+    currentPath.setAttribute('d', buildClosedPolylinePath(vertices, true, 1.5));
+    applyStraightLinePattern(currentPath);
+    startPath = currentPath;
+    endPath = currentPath;
+  } else {
+    if (!alreadyClosed) {
+      const existingPaths = currentStrokeGroup.querySelectorAll('path.stroke:not([data-is-preview="true"])');
+      const sourcePath = existingPaths[existingPaths.length - 1] || currentPath;
+      const closingPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      closingPath.classList.add('stroke');
+      closingPath.dataset.type = 'stroke';
+      closingPath.dataset.id = id('stroke');
+      closingPath.dataset.straightLine = 'true';
+      closingPath.setAttribute('d', `M ${lastPoint.x} ${lastPoint.y} L ${firstPoint.x} ${firstPoint.y}`);
+      closingPath.setAttribute('stroke', sourcePath?.getAttribute('stroke') || state.stroke.color);
+      closingPath.setAttribute('stroke-width', sourcePath?.getAttribute('stroke-width') || state.stroke.width);
+      closingPath.setAttribute('stroke-linecap', sourcePath?.getAttribute('stroke-linecap') || 'round');
+      closingPath.setAttribute('stroke-linejoin', sourcePath?.getAttribute('stroke-linejoin') || 'round');
+      if (sourcePath?.hasAttribute('stroke-dasharray')) {
+        closingPath.setAttribute('stroke-dasharray', sourcePath.getAttribute('stroke-dasharray'));
+      }
+      if (sourcePath?.dataset.linePattern) {
+        closingPath.dataset.linePattern = sourcePath.dataset.linePattern;
+      } else {
+        applyStraightLinePattern(closingPath);
+      }
+      currentStrokeGroup.appendChild(closingPath);
+    }
+
+    const permanentPaths = Array.from(currentStrokeGroup.querySelectorAll('path.stroke:not([data-is-preview="true"])'));
+    startPath = permanentPaths[0];
+    endPath = permanentPaths[permanentPaths.length - 1];
+  }
+
+  const permanentPaths = Array.from(currentStrokeGroup.querySelectorAll('path.stroke:not([data-is-preview="true"])'));
+  permanentPaths.forEach(path => {
+    path.removeAttribute('marker-start');
+    path.removeAttribute('marker-end');
+  });
+  if (state.stroke.startArrow && startPath) {
+    startPath.setAttribute('marker-start', markerUrl);
+    startPath.dataset.arrowSize = state.stroke.arrowSize;
+  }
+  if (state.stroke.endArrow && endPath) {
+    endPath.setAttribute('marker-end', markerUrl);
+    endPath.dataset.arrowSize = state.stroke.arrowSize;
+  }
+
+  currentStrokeGroup.querySelectorAll('.stroke-hit').forEach(hit => hit.remove());
+  permanentPaths.forEach(path => { path._hitPath = null; });
+  return true;
+}
+
 /**
  * INTEGRATION: Improved Hook
  */
@@ -6914,9 +7096,12 @@ finalizeStrokeGroup = function() {
     // 1. Keep a reference to the stroke we are currently finishing
     // In your index.html, 'currentStrokeGroup' is the <g> being drawn
     const targetStroke = currentStrokeGroup;
+    const closedLoop = closeActiveStraightLineLoop();
 
     // 2. Run the original code (this attaches the stroke to the board)
     originalFinalize.apply(this, arguments);
+
+    if (closedLoop) pushHistory();
 
     // 3. Transform ONLY the stroke that was just finished, 
     // and only if the mode is active.
@@ -7660,7 +7845,11 @@ window.addEventListener('keyup', (e) => {
     if (e.key === 'Shift') {
         hideDrawingGuides();
         if (straightLineState && !straightLineState.isSingle) {
-            straightLineState.isInterrupted = true;
+            if (straightLineState.closeLoopOnStart && !drawing) {
+                finalizeStrokeGroup();
+            } else {
+                straightLineState.isInterrupted = true;
+            }
         }
     }
 });
