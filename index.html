@@ -368,6 +368,79 @@
     cursor: pointer;
   }
 
+  .pattern-native-select {
+    display:none;
+  }
+  .pattern-preview-control {
+    position:relative;
+    flex:0 0 auto;
+  }
+  .pattern-preview-trigger {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:56px;
+    min-height:32px;
+    height:auto;
+    padding:2px;
+    border:1px solid #d1d5db;
+    border-radius:6px;
+    background:#fff;
+    color:#111;
+    cursor:pointer;
+  }
+  .pattern-preview-trigger:hover {
+    background:#f9fafb;
+    border-color:#9ca3af;
+  }
+  .pattern-preview-trigger:focus-visible,
+  .pattern-preview-option:focus-visible {
+    outline:2px solid #3b82f6;
+    outline-offset:2px;
+  }
+  .pattern-preview-trigger svg:not(#stroke-width-preview),
+  .pattern-preview-option svg {
+    display:block;
+    width:48px;
+    height:24px;
+    overflow:visible;
+  }
+  .pattern-preview-menu {
+    display:none;
+    position:absolute;
+    top:calc(100% + 4px);
+    right:0;
+    grid-template-columns:repeat(3, 56px);
+    gap:4px;
+    padding:6px;
+    background:#fff;
+    border:1px solid rgba(0,0,0,0.12);
+    border-radius:7px;
+    box-shadow:0 4px 12px rgba(0,0,0,0.15);
+    z-index:3100;
+  }
+  .pattern-preview-menu.open {
+    display:grid;
+  }
+  .pattern-preview-option {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:56px;
+    height:32px;
+    padding:2px;
+    border:1px solid transparent;
+    border-radius:5px;
+    background:#fff;
+    color:#111;
+    cursor:pointer;
+  }
+  .pattern-preview-option:hover,
+  .pattern-preview-option.active {
+    background:#eff6ff;
+    border-color:#93c5fd;
+  }
+
   /* Copied popup notification */
   #copy-feedback {
     position: fixed;
@@ -1387,9 +1460,14 @@
             <label style="font-size:13px">Width:</label>
             <input type="range" id="toolbar-stroke-width" min="0" max="100" step="0.5" value="22" style="width:200px">
             <span id="toolbar-stroke-value" style="font-size:13px;min-width:36px">2</span>
-            <svg id="stroke-width-preview" width="48" height="24" viewBox="0 0 48 24" style="background:transparent;">
-              <line x1="6" y1="12" x2="42" y2="12" stroke="#111" stroke-linecap="round" stroke-width="2" />
-            </svg>
+            <div class="pattern-preview-control" id="quick-line-pattern">
+              <button type="button" class="pattern-preview-trigger" id="quick-line-pattern-trigger" title="Line pattern" aria-label="Line pattern" aria-haspopup="listbox" aria-expanded="false">
+                <svg id="stroke-width-preview" width="48" height="24" viewBox="0 0 48 24" style="background:transparent;" aria-hidden="true">
+                  <line x1="6" y1="12" x2="42" y2="12" stroke="#111" stroke-linecap="round" stroke-width="2" />
+                </svg>
+              </button>
+              <div class="pattern-preview-menu" id="quick-line-pattern-menu" role="listbox" aria-label="Straight line patterns"></div>
+            </div>
           </div>
           <div class="stroke-quick-actions">
             <div id="quick-stroke-colors" style="display:flex;gap:6px;align-items:center;margin-left:6px;position:relative;">
@@ -1620,8 +1698,16 @@
       <span id="stroke-width-label">2</span>
     </div>
     <div class="popup-row">
-      <label for="straight-line-pattern">Straight line pattern</label>
-      <select id="straight-line-pattern" style="flex-grow: 1; max-width: 150px; padding: 4px; border-radius: 4px; border: 1px solid #ddd; font-size: 13px;">
+      <label for="stroke-pattern-trigger">Straight line pattern</label>
+      <div class="pattern-preview-control" id="stroke-pattern-control">
+        <button type="button" class="pattern-preview-trigger" id="stroke-pattern-trigger" title="Straight line pattern" aria-label="Straight line pattern" aria-haspopup="listbox" aria-expanded="false">
+          <svg width="48" height="24" viewBox="0 0 48 24" aria-hidden="true">
+            <line x1="6" y1="12" x2="42" y2="12" stroke="#111" stroke-linecap="round" stroke-width="2.5" />
+          </svg>
+        </button>
+        <div class="pattern-preview-menu" id="stroke-pattern-menu" role="listbox" aria-label="Straight line patterns"></div>
+      </div>
+      <select id="straight-line-pattern" class="pattern-native-select" tabindex="-1" aria-hidden="true">
         <option value="solid">Solid</option>
         <option value="dashed">Dashed</option>
         <option value="dotted">Dotted</option>
@@ -5251,6 +5337,7 @@ async function importWhiteboard(file) {
       state.stroke.straightLinePattern = 'solid';
     }
     straightLinePatternInput.value = state.stroke.straightLinePattern;
+    syncStraightLinePatternUI();
     state.text = Object.assign({}, state.text, savedState.text || {});
     state.pointer = Object.assign({ x: 0, y: 0 }, savedState.pointer || {});
     state.selectedIds = new Set(Array.isArray(savedState.selectedIds) ? savedState.selectedIds : []);
@@ -6249,6 +6336,112 @@ strokeWidthLabel.innerText = state.stroke.width;
 straightLinePatternInput.value = state.stroke.straightLinePattern;
 straightLinePatternInput.addEventListener('change', (e) => {
   state.stroke.straightLinePattern = e.target.value;
+  syncStraightLinePatternUI();
+  updateStrokeWidthPreview();
+});
+
+const STRAIGHT_LINE_PATTERN_LABELS = {
+  solid: 'Solid',
+  dashed: 'Dashed',
+  dotted: 'Dotted',
+  'dash-dot': 'Dash-dot',
+  'long-dash': 'Long dash',
+  'long-dash-dot': 'Long dash-dot'
+};
+const straightLinePatternControls = [
+  {
+    trigger: el('#stroke-pattern-trigger'),
+    menu: el('#stroke-pattern-menu')
+  },
+  {
+    trigger: el('#quick-line-pattern-trigger'),
+    menu: el('#quick-line-pattern-menu')
+  }
+];
+
+function createPatternPreviewSvg(pattern, color = '#111111', width = 2.5) {
+  const preview = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  preview.setAttribute('viewBox', '0 0 48 24');
+  preview.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  line.setAttribute('x1', '3');
+  line.setAttribute('x2', '45');
+  line.setAttribute('y1', '12');
+  line.setAttribute('y2', '12');
+  line.setAttribute('stroke', color);
+  line.setAttribute('stroke-width', String(width));
+  line.setAttribute('stroke-linecap', 'round');
+  const dashUnits = STRAIGHT_LINE_DASH_PATTERNS[pattern];
+  if (dashUnits) {
+    line.setAttribute('stroke-dasharray', dashUnits.map(value => Number((value * width).toFixed(2))).join(' '));
+  }
+  preview.appendChild(line);
+  return preview;
+}
+
+function syncStraightLinePatternUI() {
+  const pattern = Object.prototype.hasOwnProperty.call(STRAIGHT_LINE_DASH_PATTERNS, state.stroke.straightLinePattern)
+    ? state.stroke.straightLinePattern
+    : 'solid';
+  const label = STRAIGHT_LINE_PATTERN_LABELS[pattern];
+  straightLinePatternInput.value = pattern;
+
+  straightLinePatternControls.forEach(({ trigger, menu }) => {
+    trigger.setAttribute('aria-label', `Line pattern: ${label}`);
+    trigger.title = `Line pattern: ${label}`;
+    menu.querySelectorAll('.pattern-preview-option').forEach(option => {
+      const isActive = option.dataset.pattern === pattern;
+      option.classList.toggle('active', isActive);
+      option.setAttribute('aria-selected', String(isActive));
+    });
+  });
+
+  const popupPreview = el('#stroke-pattern-trigger svg');
+  popupPreview.replaceWith(createPatternPreviewSvg(pattern, state.stroke.color));
+}
+
+straightLinePatternControls.forEach(({ trigger, menu }) => {
+  Object.keys(STRAIGHT_LINE_DASH_PATTERNS).forEach(pattern => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'pattern-preview-option';
+    option.dataset.pattern = pattern;
+    option.title = STRAIGHT_LINE_PATTERN_LABELS[pattern];
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-label', STRAIGHT_LINE_PATTERN_LABELS[pattern]);
+    option.appendChild(createPatternPreviewSvg(pattern));
+    option.addEventListener('click', event => {
+      event.stopPropagation();
+      straightLinePatternInput.value = pattern;
+      straightLinePatternInput.dispatchEvent(new Event('change', { bubbles: true }));
+      menu.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    });
+    menu.appendChild(option);
+  });
+
+  trigger.addEventListener('click', event => {
+    event.stopPropagation();
+    const shouldOpen = !menu.classList.contains('open');
+    straightLinePatternControls.forEach(control => {
+      control.menu.classList.remove('open');
+      control.trigger.setAttribute('aria-expanded', 'false');
+    });
+    if (shouldOpen) {
+      menu.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+    }
+  });
+});
+
+syncStraightLinePatternUI();
+document.addEventListener('click', event => {
+  straightLinePatternControls.forEach(({ trigger, menu }) => {
+    if (!trigger.contains(event.target) && !menu.contains(event.target)) {
+      menu.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+  });
 });
 
 // --- Stroke toolbar wiring (top-bar quick controls) ---
@@ -6283,6 +6476,12 @@ function updateStrokeWidthPreview() {
   line.setAttribute('y2', String(centerY));
   line.setAttribute('stroke-width', String(visibleWidth));
   line.setAttribute('stroke', state.stroke.color);
+  const dashUnits = STRAIGHT_LINE_DASH_PATTERNS[state.stroke.straightLinePattern];
+  if (dashUnits) {
+    line.setAttribute('stroke-dasharray', dashUnits.map(value => Number((value * visibleWidth).toFixed(2))).join(' '));
+  } else {
+    line.removeAttribute('stroke-dasharray');
+  }
   toolbarStrokePreview.setAttribute(
     'aria-label',
     `Line thickness preview: ${visibleWidth.toFixed(1)} pixels at current zoom`
@@ -6456,8 +6655,8 @@ if(quickStrokeColors){
       strokeColorInput.value = color;
       // update main button background
       if(mainBtn) mainBtn.style.background = color;
-      // update preview
-      const line = toolbarStrokePreview.querySelector('line'); if(line){ line.setAttribute('stroke', color); }
+      syncStraightLinePatternUI();
+      updateStrokeWidthPreview();
       // mark active
       dropdownButtons.forEach(x=> x.classList.remove('active'));
       b.classList.add('active');
@@ -6506,7 +6705,7 @@ if (quickEndArrow) {
 }
 
 // Stroke popup controls
-strokeColorInput.addEventListener('input', (e) => { state.stroke.color = e.target.value; updateToolbarStrokeUI(); updateCustomCursor(); });
+strokeColorInput.addEventListener('input', (e) => { state.stroke.color = e.target.value; syncStraightLinePatternUI(); updateToolbarStrokeUI(); updateCustomCursor(); });
 if(strokeWidthInput){
   // MODIFICATION: Removed history tracking from tool setting
   // strokeWidthInput.addEventListener('pointerdown', ()=>{ startSliderHistory(); });
