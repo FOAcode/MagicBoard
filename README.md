@@ -29,6 +29,7 @@ No build process, no dependencies to install—just open and draw.
 - **Customizable Strokes**:
   - Adjustable stroke width (1-25px with logarithmic scaling)
   - 16.7M color options via color picker
+  - Straight-line patterns: solid, dashed, dotted, dash-dot, long dash, and long dash-dot
   - Rounded corner support for smoother curves
   - Circle transformation mode for geometric shapes
 

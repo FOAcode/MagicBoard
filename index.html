@@ -1619,6 +1619,17 @@
       <input type="range" id="stroke-width" min="0" max="100" step="0.5">
       <span id="stroke-width-label">2</span>
     </div>
+    <div class="popup-row">
+      <label for="straight-line-pattern">Straight line pattern</label>
+      <select id="straight-line-pattern" style="flex-grow: 1; max-width: 150px; padding: 4px; border-radius: 4px; border: 1px solid #ddd; font-size: 13px;">
+        <option value="solid">Solid</option>
+        <option value="dashed">Dashed</option>
+        <option value="dotted">Dotted</option>
+        <option value="dash-dot">Dash-dot</option>
+        <option value="long-dash">Long dash</option>
+        <option value="long-dash-dot">Long dash-dot</option>
+      </select>
+    </div>
     <div class="popup-row" style="margin-top: 8px;">
       <label for="rounded-lines" style="font-size: 13px;">Rounded Corners</label>
       <label class="toggle-switch">
@@ -1843,6 +1854,7 @@ let state = {
   stroke: {
     color: '#111111',
     width: 2,
+    straightLinePattern: 'solid',
     startArrow: false,
     endArrow: false,
     arrowSize: 10,
@@ -1864,6 +1876,31 @@ let state = {
   clipboard: null,
   clipboardFresh: false
 };
+
+const STRAIGHT_LINE_DASH_PATTERNS = {
+  solid: null,
+  dashed: [5, 2.5],
+  dotted: [0.1, 2.5],
+  'dash-dot': [5, 2.5, 0.1, 2.5],
+  'long-dash': [9, 2.5],
+  'long-dash-dot': [9, 2.5, 0.1, 2.5]
+};
+
+function applyStraightLinePattern(path) {
+  if (!path) return;
+  const requestedPattern = state.stroke.straightLinePattern;
+  const pattern = Object.prototype.hasOwnProperty.call(STRAIGHT_LINE_DASH_PATTERNS, requestedPattern)
+    ? requestedPattern
+    : 'solid';
+  const dashUnits = STRAIGHT_LINE_DASH_PATTERNS[pattern];
+  path.dataset.linePattern = pattern;
+  if (!dashUnits) {
+    path.removeAttribute('stroke-dasharray');
+    return;
+  }
+  const width = parseFloat(path.getAttribute('stroke-width')) || parseFloat(state.stroke.width) || 2;
+  path.setAttribute('stroke-dasharray', dashUnits.map(value => Number((value * width).toFixed(2))).join(' '));
+}
 
 // --- NEW: Stroke drawing state ---
 let currentStrokeGroup = null; // This is the <g> element
@@ -2077,6 +2114,8 @@ function createSnapshot() {
         hasStartArrow,
         hasEndArrow,
         arrowSize,
+        dashArray: p.getAttribute('stroke-dasharray') || '',
+        linePattern: p.dataset.linePattern || '',
         transform: g.getAttribute('transform') || '',
         pathTransform: p.getAttribute('transform') || '',
         // FIX: Keep track of positions in history
@@ -2261,6 +2300,9 @@ function restoreSnapshot(snapshot) {
       if (it.pathTransform) path.setAttribute('transform', it.pathTransform);
       path.setAttribute('stroke', it.stroke || '#000');
       path.setAttribute('stroke-width', it.width || 2);
+      if (it.dashArray) path.setAttribute('stroke-dasharray', it.dashArray);
+      if (it.linePattern) path.dataset.linePattern = it.linePattern;
+      if (it.linePattern === 'dotted') path.setAttribute('stroke-linecap', 'round');
       path.dataset.arrowSize = it.arrowSize || 6;
       if (markerStart) path.setAttribute('marker-start', markerStart);
       if (markerEnd) path.setAttribute('marker-end', markerEnd);
@@ -2311,6 +2353,7 @@ function snapshotItemsEqual(items1, items2) {
     if (!!a.hasStartArrow !== !!b.hasStartArrow) return false;
     if (!!a.hasEndArrow !== !!b.hasEndArrow) return false;
     if (a.arrowSize !== b.arrowSize) return false;
+    if (a.dashArray !== b.dashArray || a.linePattern !== b.linePattern) return false;
     if (!!a.straightLine !== !!b.straightLine) return false;
   }
   return true;
@@ -4170,6 +4213,7 @@ function onBoardPointerDown(e) {
         currentPath = startStroke(x, y, e);
 
         currentPath.dataset.straightLine = 'true';
+        applyStraightLinePattern(currentPath);
         
         // MODIFIED: M x y L x y creates a visible "dot" immediately
         const d = `M ${x} ${y} L ${x} ${y}`;
@@ -4613,10 +4657,11 @@ function onBoardPointerUp(e){
             currentStrokeGroup.appendChild(defs);
           }
 
-          if (state.stroke.rounded) {
+          if (state.stroke.rounded || straightLineState.isSingle) {
             currentPath.dataset.straightLine = 'true';
             currentPath.removeAttribute('data-is-preview');
-            currentPath.setAttribute('d', buildPolylinePath(straightLineState.points, true, 1.5));
+            currentPath.setAttribute('d', buildPolylinePath(straightLineState.points, state.stroke.rounded, 1.5));
+            applyStraightLinePattern(currentPath);
             if (state.stroke.startArrow && !currentPath.getAttribute('marker-start')) {
               currentPath.setAttribute('marker-start', `url(#${markerId})`);
               currentPath.dataset.arrowSize = state.stroke.arrowSize;
@@ -4640,6 +4685,7 @@ function onBoardPointerUp(e){
             segPath.setAttribute('stroke-width', state.stroke.width);
             segPath.setAttribute('stroke-linecap', 'round');
             segPath.setAttribute('stroke-linejoin', 'round');
+            applyStraightLinePattern(segPath);
 
             const permanentPaths = currentStrokeGroup.querySelectorAll('path.stroke:not([data-is-preview="true"])');
             if (state.stroke.startArrow && permanentPaths.length === 0) {
@@ -4665,7 +4711,7 @@ function onBoardPointerUp(e){
         }
 
         // Update the preview temporary path to the new anchor (a visible "dot") for the next segment
-        if (currentPath && !state.stroke.rounded) {
+        if (currentPath && !state.stroke.rounded && !straightLineState.isSingle) {
           currentPath.setAttribute('d', `M ${finalX} ${finalY} L ${finalX} ${finalY}`);
         }
       }
@@ -4676,6 +4722,7 @@ function onBoardPointerUp(e){
         currentPath.dataset.straightLine = 'true';
         currentPath.removeAttribute('data-is-preview');
         currentPath.setAttribute('d', buildPolylinePath(straightLineState.points, true, 1.5));
+        applyStraightLinePattern(currentPath);
         if (state.stroke.startArrow && !currentPath.getAttribute('marker-start')) {
           currentPath.setAttribute('marker-start', `url(#${markerId})`);
           currentPath.dataset.arrowSize = state.stroke.arrowSize;
@@ -5119,6 +5166,8 @@ async function exportWhiteboard(){
         markerStart: p.getAttribute('marker-start'), 
         markerEnd: p.getAttribute('marker-end'),
         straightLine: p.dataset.straightLine === 'true', // <-- INTEGRATED HERE
+        strokeDasharray: p.getAttribute('stroke-dasharray') || '',
+        linePattern: p.dataset.linePattern || '',
         transform: p.getAttribute('transform') || ''
       });
       g_color = p.getAttribute('stroke') || g_color;
@@ -5198,6 +5247,10 @@ async function importWhiteboard(file) {
     if (typeof savedState.scale === 'number') state.scale = savedState.scale;
     state.nextZ = data.nextZ || savedState.nextZ || Z_FLOOR + 10;
     state.stroke = Object.assign({}, state.stroke, savedState.stroke || {});
+    if (!Object.prototype.hasOwnProperty.call(STRAIGHT_LINE_DASH_PATTERNS, state.stroke.straightLinePattern)) {
+      state.stroke.straightLinePattern = 'solid';
+    }
+    straightLinePatternInput.value = state.stroke.straightLinePattern;
     state.text = Object.assign({}, state.text, savedState.text || {});
     state.pointer = Object.assign({ x: 0, y: 0 }, savedState.pointer || {});
     state.selectedIds = new Set(Array.isArray(savedState.selectedIds) ? savedState.selectedIds : []);
@@ -5299,6 +5352,9 @@ async function importWhiteboard(file) {
           if (p.transform) path.setAttribute('transform', p.transform);
           path.setAttribute('stroke', it.color);
           path.setAttribute('stroke-width', it.width);
+          if (p.strokeDasharray) path.setAttribute('stroke-dasharray', p.strokeDasharray);
+          if (p.linePattern) path.dataset.linePattern = p.linePattern;
+          if (p.linePattern === 'dotted') path.setAttribute('stroke-linecap', 'round');
           
           if (p.markerStart) path.setAttribute('marker-start', p.markerStart);
           if (p.markerEnd) path.setAttribute('marker-end', p.markerEnd);
@@ -6168,6 +6224,7 @@ const strokeSettingsBtn = el('#stroke-settings');
 const strokeColorInput = el('#stroke-color');
 const strokeWidthInput = el('#stroke-width');
 const strokeWidthLabel = el('#stroke-width-label');
+const straightLinePatternInput = el('#straight-line-pattern');
 
 strokeSettingsBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -6189,6 +6246,10 @@ strokeWidthInput.addEventListener('input', (e) => {
 strokeColorInput.value = state.stroke.color;
 strokeWidthInput.value = widthToSlider(state.stroke.width);
 strokeWidthLabel.innerText = state.stroke.width;
+straightLinePatternInput.value = state.stroke.straightLinePattern;
+straightLinePatternInput.addEventListener('change', (e) => {
+  state.stroke.straightLinePattern = e.target.value;
+});
 
 // --- Stroke toolbar wiring (top-bar quick controls) ---
 // Convert linear slider value (0-100) to logarithmic width (1-25) with 0.5 increments
@@ -7386,7 +7447,9 @@ window.addEventListener('keydown', (e)=>{
   }
   // Undo/redo keyboard shortcuts
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){
-    e.preventDefault(); if (e.shiftKey) redo(); else undo();
+    e.preventDefault();
+    if (e.shiftKey && (redoStack.length > 0 || state.tool !== 'draw')) redo();
+    else undo();
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y'){
     e.preventDefault(); redo();
