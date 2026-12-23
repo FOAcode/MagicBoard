@@ -2169,6 +2169,7 @@ function createSnapshot() {
     } else if (n.dataset.type === 'text') {
       const p = n.querySelector('.text-item');
       obj.text = p?.innerText || '';
+      obj.html = p?.innerHTML || '';
       obj.width = parseFloat(width);
       obj.height = parseFloat(height);
       obj.resized = n.dataset.resized === 'true';
@@ -2309,7 +2310,7 @@ function restoreSnapshot(snapshot) {
       if (existing) { try { existing.remove(); } catch(e) {} }
       
       const item = createTextItem(it.text || '', it.left ?? 80, it.top ?? 80, {
-        id: it.id, skipRefresh: true, skipSelect: true, skipFocus: true, skipHistory: true,
+        id: it.id, html: it.html, skipRefresh: true, skipSelect: true, skipFocus: true, skipHistory: true,
         resized: it.resized
       });
       item.style.zIndex = it.z || 0;
@@ -2445,7 +2446,7 @@ function snapshotItemsEqual(items1, items2) {
     if (a.left !== b.left || a.top !== b.top) return false;
     if (a.width !== b.width || a.height !== b.height) return false;
     if (a.d !== b.d || a.stroke !== b.stroke) return false;
-    if (a.text !== b.text || a.transform !== b.transform) return false;
+    if (a.text !== b.text || a.html !== b.html || a.transform !== b.transform) return false;
     if (JSON.stringify(a.crop || null) !== JSON.stringify(b.crop || null)) return false;
     // consider per-path transform differences
     if ((a.pathTransform || '') !== (b.pathTransform || '')) return false;
@@ -2930,6 +2931,10 @@ function createTextItem(text='', x=100, y=100, options = {}){
     const rgb = hexToRgbCached(state.text.bgColor);
     p.style.backgroundColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${state.text.bgAlpha})`;
   }
+
+  if (typeof options.html === 'string') {
+    p.innerHTML = sanitizeRichTextHtml(options.html);
+  }
   
   wrapper.appendChild(p);
   
@@ -2972,6 +2977,90 @@ function createTextItem(text='', x=100, y=100, options = {}){
   if (!options.skipHistory) pushHistory();
   return wrapper;
 }
+
+function sanitizeRichTextHtml(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const allowedTags = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'SPAN', 'DIV', 'BR']);
+
+  Array.from(template.content.querySelectorAll('*')).forEach(element => {
+    if (!allowedTags.has(element.tagName)) {
+      element.replaceWith(...element.childNodes);
+      return;
+    }
+
+    const style = element.getAttribute('style');
+    Array.from(element.attributes).forEach(attribute => element.removeAttribute(attribute.name));
+    if (style) {
+      const source = document.createElement('span');
+      source.setAttribute('style', style);
+      const safeStyle = [];
+      ['font-weight', 'font-style', 'text-decoration'].forEach(property => {
+        const value = source.style.getPropertyValue(property);
+        if (value) safeStyle.push(`${property}: ${value}`);
+      });
+      if (safeStyle.length) element.setAttribute('style', safeStyle.join('; '));
+    }
+  });
+
+  return template.innerHTML;
+}
+
+let lastTextSelectionRange = null;
+
+function getTextEditorFromNode(node) {
+  const element = node?.nodeType === 1 ? node : node?.parentElement;
+  return element?.closest?.('.text-item') || null;
+}
+
+function getTextSelectionRange() {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const range = selection.getRangeAt(0);
+  if (range.collapsed) return null;
+
+  const startEditor = getTextEditorFromNode(range.startContainer);
+  const endEditor = getTextEditorFromNode(range.endContainer);
+  if (!startEditor || startEditor !== endEditor) return null;
+  return range;
+}
+
+function getTextSelectionRangeForFormatting() {
+  const currentRange = getTextSelectionRange();
+  if (currentRange) return currentRange;
+
+  const selection = window.getSelection();
+  if (selection?.rangeCount) {
+    const range = selection.getRangeAt(0);
+    if (range.collapsed && getTextEditorFromNode(range.startContainer)) return null;
+  }
+
+  return lastTextSelectionRange;
+}
+
+function applyPartialTextFormat(command) {
+  const range = getTextSelectionRangeForFormatting();
+  if (!range) return false;
+
+  const editor = getTextEditorFromNode(range.startContainer);
+  if (!editor || !editor.isConnected) return false;
+
+  editor.focus({ preventScroll: true });
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  if (!document.execCommand(command, false, null)) return false;
+  lastTextSelectionRange = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+  pushHistory();
+  return true;
+}
+
+document.addEventListener('selectionchange', () => {
+  const range = getTextSelectionRange();
+  if (range) lastTextSelectionRange = range.cloneRange();
+});
 
 function resizeTextItemToContent(wrapper, textDiv) {
   const measurement = textDiv.cloneNode(true);
@@ -5267,6 +5356,7 @@ async function exportWhiteboard(){
     if (t === 'text') {
       const p = n.querySelector('.text-item');
       obj.text = p?.innerText || '';
+      obj.html = p?.innerHTML || '';
       obj.resized = n.dataset.resized === 'true';
       // Capture computed font size to ensure accuracy
       const computedStyle = window.getComputedStyle(p);
@@ -5429,7 +5519,7 @@ async function importWhiteboard(file) {
 
       } else if (it.type === 'text') {
         const item = createTextItem(it.text || '', it.left ?? 80, it.top ?? 80, {
-          ...importOptions, id: it.id, resized: it.resized
+          ...importOptions, id: it.id, html: it.html, resized: it.resized
         });
         item.style.zIndex = it.z;
         if (it.width) item.style.width = it.width + 'px';
@@ -6666,9 +6756,12 @@ if(toolbarTextBgAlpha){
 
 if(quickTextStyles){
   const map = { 'tb-text-bold': 'bold', 'tb-text-italic': 'italic', 'tb-text-underline': 'underline', 'tb-text-crossed': 'crossed' };
+  const commandMap = { bold: 'bold', italic: 'italic', underline: 'underline', crossed: 'strikeThrough' };
   quickTextStyles.querySelectorAll('button').forEach(b=>{
+    b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', ()=>{
       const key = map[b.id];
+      if (applyPartialTextFormat(commandMap[key])) return;
       state.text[key] = !state.text[key];
       updateTextPopupUI();
       applyTextSettingsToSelection();
@@ -7250,20 +7343,26 @@ function applyTextSettingsToSelection() {
   pushHistory();
 }
 
+textBoldBtn.addEventListener('mousedown', (e) => e.preventDefault());
 textBoldBtn.addEventListener('click', (e) => {
   e.preventDefault();
+  if (applyPartialTextFormat('bold')) return;
   state.text.bold = !state.text.bold;
   updateTextPopupUI();
   applyTextSettingsToSelection();
 });
+textItalicBtn.addEventListener('mousedown', (e) => e.preventDefault());
 textItalicBtn.addEventListener('click', (e) => {
   e.preventDefault();
+  if (applyPartialTextFormat('italic')) return;
   state.text.italic = !state.text.italic;
   updateTextPopupUI();
   applyTextSettingsToSelection();
 });
+textUnderlineBtn.addEventListener('mousedown', (e) => e.preventDefault());
 textUnderlineBtn.addEventListener('click', (e) => {
   e.preventDefault();
+  if (applyPartialTextFormat('underline')) return;
   state.text.underline = !state.text.underline;
   updateTextPopupUI();
   applyTextSettingsToSelection();
@@ -7272,8 +7371,10 @@ textUnderlineBtn.addEventListener('click', (e) => {
 // <-- Strikethrough button wiring -->
 const textCrossedBtn = el('#text-crossed');
 if(textCrossedBtn){
+  textCrossedBtn.addEventListener('mousedown', (e) => e.preventDefault());
   textCrossedBtn.addEventListener('click', (e)=>{
     e.preventDefault();
+    if (applyPartialTextFormat('strikeThrough')) return;
     state.text.crossed = !state.text.crossed;
     updateTextPopupUI();
     applyTextSettingsToSelection();
