@@ -2487,6 +2487,14 @@ function pushHistory() {
 
 // Call this to undo the last action
 function undo(){
+  // A stroke may still be active when undo is triggered (for example, after a
+  // point-sized click or a very short drag). Commit it before evaluating the stack.
+  if (drawing && currentPath) {
+    drawing = false;
+    finalizeStrokeGroup();
+    pushHistory();
+  }
+
   if(undoStack.length <= 1) return;
   
   const currentState = undoStack.pop(); // Pop the state we are leaving
