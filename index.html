@@ -6069,7 +6069,7 @@ async function copyContentAsPNG() {
     await new Promise(resolve => setTimeout(resolve, 50));
 
     // 4. Calculate dimensions with padding
-    const padding = 30;
+    const padding = 20;
     const contentX = Math.max(0, bounds.minX - padding);
     const contentY = Math.max(0, bounds.minY - padding);
     const contentWidth = (bounds.maxX - bounds.minX) + (padding * 2);
